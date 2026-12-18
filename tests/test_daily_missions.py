@@ -117,6 +117,17 @@ class DailyMissionTests(unittest.TestCase):
         self.assertEqual(self.client.result["sign_in"], "社区签到成功（今日已完成）")
         self.assertEqual(self.client.exceptions, [])
 
+    def test_reports_invalid_token_as_actionable_error(self):
+        http_response = Mock()
+        http_response.content = (
+            b'{"code":220,"msg":"token expired","success":false,"data":null}'
+        )
+        http_response.raise_for_status = Mock()
+        self.client.session.post = Mock(return_value=http_response)
+
+        with self.assertRaisesRegex(KurobbsClientException, "TOKEN 已失效或过期"):
+            self.client._post("https://api.kurobbs.com/user/mineV2", {})
+
 
 if __name__ == "__main__":
     unittest.main()

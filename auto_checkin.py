@@ -88,6 +88,10 @@ class KurobbsClient:
             res.success,
             res.msg,
         )
+        if res.code == 220:
+            raise KurobbsClientException(
+                "TOKEN 已失效或过期，请更新仓库 GitHub Actions Secret TOKEN。"
+            )
         return res
 
     def get_mine_info(self, type: int = 1) -> Dict[str, Any]:

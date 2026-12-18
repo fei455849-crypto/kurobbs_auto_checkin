@@ -48,6 +48,13 @@ Secrets 中。
 ### 6. 第三方结果推送（可选）
 
 将每日运行结果推送到其他APP当中。
+若 TOKEN 失效或过期，工作流会失败并在日志中给出更新 Secret 的提示；配置以下任一通知渠道后，也会收到推送。当前若未配置通知渠道，只能在 GitHub Actions 中查看失败记录。
+
+#### Bark
+
+1. 获取 Bark Device Key。
+2. 将 Device Key 保存为仓库 Secret `BARK_DEVICE_KEY`。
+3. 将 Bark 服务地址保存为仓库 Secret `BARK_SERVER_URL`。
 
 #### Server酱3
 
