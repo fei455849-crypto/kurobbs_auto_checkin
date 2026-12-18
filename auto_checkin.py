@@ -278,6 +278,10 @@ class KurobbsClient:
         if resp.success:
             self.result[action_name] = success_message
             logger.info("{} -> {}", action_name, success_message)
+        elif "请勿重复签到" in resp.msg:
+            already_done_message = f"{success_message}（今日已完成）"
+            self.result[action_name] = already_done_message
+            logger.info("{} -> {}", action_name, already_done_message)
         else:
             self.exceptions.append(KurobbsClientException(f"{failure_message}, {resp.msg}"))
 

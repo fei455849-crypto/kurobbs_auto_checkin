@@ -104,6 +104,19 @@ class DailyMissionTests(unittest.TestCase):
 
         self.client.share_daily_task.assert_called_once_with()
 
+    def test_treats_duplicate_sign_in_as_already_completed(self):
+        response = Response(code=200, msg="请勿重复签到", success=False)
+
+        self.client._process_sign_action(
+            action_name="sign_in",
+            action_method=Mock(return_value=response),
+            success_message="社区签到成功",
+            failure_message="社区签到失败",
+        )
+
+        self.assertEqual(self.client.result["sign_in"], "社区签到成功（今日已完成）")
+        self.assertEqual(self.client.exceptions, [])
+
 
 if __name__ == "__main__":
     unittest.main()
