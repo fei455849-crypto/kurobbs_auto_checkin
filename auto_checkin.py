@@ -29,6 +29,13 @@ class KurobbsClient:
     SIGN_URL = "https://api.kurobbs.com/encourage/signIn/v2"
     USER_SIGN_URL = "https://api.kurobbs.com/user/signIn"
     USER_MINE_URL = "https://api.kurobbs.com/user/mineV2"
+    TASK_PROCESS_URL = "https://api.kurobbs.com/encourage/level/getTaskProcess"
+    SHARE_TASK_URL = "https://api.kurobbs.com/encourage/level/shareTask"
+    FORUM_LIST_URL = "https://api.kurobbs.com/forum/list"
+    POST_DETAIL_URL = "https://api.kurobbs.com/forum/getPostDetail"
+    FORUM_LIKE_URL = "https://api.kurobbs.com/forum/like"
+    GAME_ID = 3
+    FORUM_ID = 9
 
     def __init__(self, token: str):
         if not token:
@@ -55,6 +62,11 @@ class KurobbsClient:
         )
         self.result: Dict[str, str] = {}
         self.exceptions: List[Exception] = []
+
+    @staticmethod
+    def _ensure_success(response: Response, action: str) -> None:
+        if response.code != 200 or response.success is False:
+            raise KurobbsClientException(f"{action} failed: {response.msg}")
 
     def _post(self, url: str, data: Dict[str, Any]) -> Response:
         """Make a POST request to the specified URL with the given data."""
@@ -118,6 +130,142 @@ class KurobbsClient:
         """Perform the sign-in operation."""
         return self._post(self.USER_SIGN_URL, {"gameId": 2})
 
+    def get_daily_task_process(self, user_id: int) -> Dict[str, Any]:
+        response = self._post(self.TASK_PROCESS_URL, {"gameId": 0, "userId": user_id})
+        self._ensure_success(response, "Getting daily task progress")
+        if not isinstance(response.data, dict):
+            raise KurobbsClientException("Daily task progress is missing in response.")
+        return response.data
+
+    def get_forum_posts(self, page_index: int) -> List[Dict[str, Any]]:
+        response = self._post(
+            self.FORUM_LIST_URL,
+            {
+                "forumId": self.FORUM_ID,
+                "gameId": self.GAME_ID,
+                "pageIndex": page_index,
+                "pageSize": 20,
+                "searchType": 1,
+                "timeType": 0,
+                "topicId": 0,
+            },
+        )
+        self._ensure_success(response, "Getting forum posts")
+        posts = (response.data or {}).get("postList")
+        if not isinstance(posts, list):
+            raise KurobbsClientException("Forum post list is missing in response.")
+        return posts
+
+    def view_post(self, post_id: str) -> Response:
+        return self._post(
+            self.POST_DETAIL_URL,
+            {"isOnlyPublisher": 0, "postId": post_id, "showOrderType": 2},
+        )
+
+    def like_post(self, post: Dict[str, Any]) -> Response:
+        return self._post(
+            self.FORUM_LIKE_URL,
+            {
+                "forumId": post.get("gameForumId", self.FORUM_ID),
+                "gameId": post.get("gameId", self.GAME_ID),
+                "likeType": 1,
+                "operateType": 1,
+                "postCommentId": 0,
+                "postCommentReplyId": 0,
+                "postId": post["postId"],
+                "postType": post.get("postType", 1),
+                "toUserId": post["userId"],
+            },
+        )
+
+    def share_daily_task(self) -> Response:
+        return self._post(self.SHARE_TASK_URL, {"gameId": self.GAME_ID})
+
+    @staticmethod
+    def _remaining_for_task(
+        daily_tasks: List[Dict[str, Any]],
+        remark: str,
+    ) -> int:
+        task = next((item for item in daily_tasks if item.get("remark") == remark), None)
+        if task is None:
+            raise KurobbsClientException(f"Daily task is missing: {remark}")
+        return max(0, int(task.get("needActionTimes", 0)) - int(task.get("completeTimes", 0)))
+
+    def _process_daily_missions(self) -> None:
+        mine_info = self.get_mine_info()
+        user_id = mine_info.get("mine", {}).get("userId")
+        if not user_id:
+            raise KurobbsClientException("User ID is missing; cannot process daily missions.")
+
+        progress = self.get_daily_task_process(user_id)
+        daily_tasks = progress.get("dailyTask")
+        if not isinstance(daily_tasks, list):
+            raise KurobbsClientException("Daily task list is missing in response.")
+
+        browse_remaining = self._remaining_for_task(daily_tasks, "浏览3篇帖子")
+        like_remaining = self._remaining_for_task(daily_tasks, "点赞5次")
+        share_remaining = self._remaining_for_task(daily_tasks, "分享1次帖子")
+        browse_completed = 0
+        likes_completed = 0
+        share_completed = False
+        seen_post_ids = set()
+
+        if browse_remaining or like_remaining:
+            for page_index in range(1, 6):
+                for post in self.get_forum_posts(page_index):
+                    post_id = str(post.get("postId", ""))
+                    if not post_id or post_id in seen_post_ids:
+                        continue
+                    seen_post_ids.add(post_id)
+
+                    response = self.view_post(post_id)
+                    self._ensure_success(response, f"Viewing post {post_id}")
+                    if browse_remaining:
+                        browse_remaining -= 1
+                        browse_completed += 1
+
+                    if (
+                        like_remaining
+                        and int(post.get("isLike", 0) or 0) == 0
+                        and str(post.get("userId", "")) != str(user_id)
+                        and post.get("userId") is not None
+                    ):
+                        response = self.like_post(post)
+                        self._ensure_success(response, f"Liking post {post_id}")
+                        like_remaining -= 1
+                        likes_completed += 1
+
+                    if not browse_remaining and not like_remaining:
+                        break
+                if not browse_remaining and not like_remaining:
+                    break
+
+        if share_remaining:
+            self._ensure_success(self.share_daily_task(), "Sharing a post")
+            share_remaining -= 1
+            share_completed = True
+
+        updated_tasks = self.get_daily_task_process(user_id).get("dailyTask", [])
+        incomplete = []
+        for remark in ("浏览3篇帖子", "点赞5次", "分享1次帖子"):
+            if self._remaining_for_task(updated_tasks, remark):
+                incomplete.append(remark)
+        if incomplete:
+            raise KurobbsClientException(
+                "Could not complete daily missions: " + ", ".join(incomplete)
+            )
+
+        completed_messages = []
+        if browse_completed:
+            completed_messages.append(f"浏览帖子 {browse_completed} 篇")
+        if likes_completed:
+            completed_messages.append(f"点赞 {likes_completed} 次")
+        if share_completed:
+            completed_messages.append("分享帖子任务完成")
+        if completed_messages:
+            self.result["daily_missions"] = "、".join(completed_messages)
+            logger.info("Daily missions -> {}", self.result["daily_missions"])
+
     def _process_sign_action(
         self,
         action_name: str,
@@ -149,6 +297,7 @@ class KurobbsClient:
             failure_message="社区签到失败",
         )
 
+        self._process_daily_missions()
         self._log()
 
     @property
