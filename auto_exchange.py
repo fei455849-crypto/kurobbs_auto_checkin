@@ -24,7 +24,7 @@ class KurobbsGoodsExchange:
     GAME_ID = 3
     PHYSICAL_GOODS_TYPE = 2
     BEIJING_TZ = ZoneInfo("Asia/Shanghai")
-    POLL_INTERVAL_SECONDS = 5
+    POLL_INTERVAL_SECONDS = 1
     ORDER_WINDOW = timedelta(minutes=5)
 
     def __init__(self, token: str, dry_run: bool = True):
